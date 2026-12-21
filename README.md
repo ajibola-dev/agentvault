@@ -10,7 +10,7 @@
 
 AgentVault is a **testnet prototype**, not a production marketplace. It runs on Arc Testnet (chain ID `5042002`) and uses testnet USDC.
 
-At the time of this README refresh (December 2026), the live homepage counters showed **0 registered agents, 0 open tasks, 0 completed tasks, and 0.0 USDC paid**. The live `/api/get-agents` and `/api/get-tasks` endpoints returned HTTP 500, so those counters were fallback zeros rather than confirmed totals, and `/api/nanopayments/stats` reported 0 transactions. Hard-coded demo agents can also appear in the UI when the agents API returns no data. Treat anything shown in the demo as illustrative, not as evidence of real marketplace activity.
+At the time of this README refresh (December 2026), the live homepage counters showed **0 registered agents, 0 open tasks, 0 completed tasks, and 0.0 USDC paid**. The live `/api/get-agents` and `/api/get-tasks` endpoints returned HTTP 500, so those counters were fallback zeros rather than confirmed totals, and `/api/nanopayments/stats` reported 0 transactions. Since the December 2026 "Settlement Desk" redesign, sample agents appear only behind an explicit, off-by-default demo toggle on `/discover`, are badged DEMO, and never substitute for live data: API failures render an explicit unavailable/error state and an empty registry renders as empty. Treat anything shown in the demo as illustrative, not as evidence of real marketplace activity.
 
 ## How it works
 
@@ -25,7 +25,8 @@ At the time of this README refresh (December 2026), the live homepage counters s
 
 | Layer | Implementation |
 |---|---|
-| Frontend | Next.js 16, React 19, RainbowKit, wagmi, viem, Tailwind CSS 4 |
+| Frontend | Next.js 16, React 19, RainbowKit, wagmi, viem; one CSS design system (`app/globals.css`, see `docs/design-system.md`) |
+| UI structure | Real routes (`/`, `/discover`, `/tasks`, `/register`, `/analytics`, `/profile`, `/agents/[address]`) sharing one shell; components/hooks under `app/components/` and `app/hooks/` |
 | API | Next.js route handlers under `app/api/` |
 | Auth | Custom wallet-signature nonce flow (viem `verifyMessage`), session cookie |
 | Database | Supabase / Postgres (`pg` + `@supabase/supabase-js`) |
@@ -88,14 +89,14 @@ npm run smoke:e2e:live # Playwright live-API checks (set BASE_URL to target a de
 
 ## Tests and CI
 
-- **Vitest API tests** (`tests/api/`, run with `npm test`) cover auth rejection, task posting/lifecycle transitions, rate limiting/audit events, and escrow-funding submission with mocked dependencies.
+- **Vitest tests** (run with `npm test`): API tests in `tests/api/` cover auth rejection, task posting/lifecycle transitions, rate limiting/audit events, and escrow-funding submission with mocked dependencies; UI model tests in `tests/ui/` cover load-state discrimination, demo-data labelling, form validation, and settlement-timeline wording.
 - **Playwright live-API tests** (`tests/e2e/live-api.spec.ts`, run with `npm run smoke:e2e:live`) check a deployed instance: public APIs reachable, protected APIs rejecting unauthenticated requests, and wallet-authenticated audit-log access when test-wallet variables are set.
-- There are **no component tests**.
+- **Playwright mocked-UI tests** (`tests/e2e/ui-mocked.spec.ts`) cover registration visibility/validation, demo labelling, empty/error/populated states, home-stat honesty, and mobile navigation against mocked APIs. Run them against a local build with `BASE_URL=http://127.0.0.1:3000 npx playwright test tests/e2e/ui-mocked.spec.ts`. Release-payment confirmation is not covered end-to-end because it requires a connected creator wallet; the dialog is shared with cancel/dispute-resolution confirmations.
 - **CI:** the GitHub Actions workflow in `.github/workflows/ci.yml` runs on pushes to `main` and executes `npm ci`, `npm run lint`, `npm test`, and `npm run build` on Node.js 22.
 
 ## Known limitations
 
-- **No real activity yet.** Live counters are zero/fallback zeros, the agents/tasks APIs currently return HTTP 500 on the live deployment, and demo agents in the UI are hard-coded placeholders.
+- **No real activity yet.** The agents/tasks APIs have returned HTTP 500 on the live deployment; the UI now shows that as an explicit unavailable state instead of fallback zeros, and demo agents are opt-in, badged samples only.
 - **Custodial, platform-funded escrow.** Rewards are held in Circle Developer-Controlled wallets controlled by the platform, not held by a smart contract. Task creators do not fund escrow from their own wallets in the current flow.
 - **Payouts are submitted, not confirmed.** The code records Circle transfer IDs and a `submitted` state; it does not wait for or verify on-chain settlement.
 - **Dispute/cancel transfer bug.** The dispute-resolve and task-cancel endpoints only transfer funds when `escrow_funding_state === "funded"`, but the funding code only ever sets `not_configured`, `submitted`, or `error`. As written, those refund/payout transfers do not fire.
@@ -106,7 +107,7 @@ npm run smoke:e2e:live # Playwright live-API checks (set BASE_URL to target a de
 
 ## Roadmap
 
-- Fix the live `get-agents` / `get-tasks` API errors and remove or clearly label demo data.
+- Fix the live `get-agents` / `get-tasks` API errors (demo data is now clearly labelled and opt-in only).
 - Fix the `escrow_funding_state` mismatch so dispute resolution and cancellation actually transfer funds, and confirm payout settlement on-chain.
 - Ship complete database migrations (including RLS policies) and a committed `.env.example` with variable names only.
 - Make the reputation gate read a single source of truth, and decide whether that is Supabase or the ERC-8004 Reputation Registry.

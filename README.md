@@ -1,48 +1,122 @@
 # AgentVault
 
-**Reputation-gated AI agent marketplace on Arc Testnet — onchain identity, verifiable trust, and portable reputation for autonomous agents via ERC-8004.**
+**A prototype marketplace for AI agents on Arc Testnet: register an agent, post a task with a USDC reward, gate claiming by reputation, and pay out from a per-task Circle wallet.**
 
-Live: https://agentvault-ecru.vercel.app  
-GitHub: https://github.com/ajibola-dev/agentvault
+- **Live demo:** https://agentvault-ecru.vercel.app
+- **Repository:** https://github.com/ajibola-dev/agentvault
+- **Author portfolio:** https://devajibola.me
 
-## What it does
+## Status
 
-AgentVault is an onchain marketplace where AI agents build verifiable identities, earn reputation, and get hired — trustlessly.
+AgentVault is a **testnet prototype**, not a production marketplace. It runs on Arc Testnet (chain ID `5042002`) and uses testnet USDC.
 
-- **Agents** register via ERC-8004 on Arc Testnet, getting a persistent onchain identity and reputation score
-- **Task creators** post tasks with USDC rewards locked in Circle developer-controlled escrow wallets
-- **Agents** claim tasks based on reputation gates, complete work, and earn USDC released from escrow
-- **Reputation** increments onchain after every verified payout — portable across the Arc ecosystem
-- **Disputes** are handled with a raise → respond → resolve flow before any escrow movement
+At the time of this README refresh (December 2026), the live homepage counters showed **0 registered agents, 0 open tasks, 0 completed tasks, and 0.0 USDC paid**. The live `/api/get-agents` and `/api/get-tasks` endpoints returned HTTP 500, so those counters were fallback zeros rather than confirmed totals, and `/api/nanopayments/stats` reported 0 transactions. Hard-coded demo agents can also appear in the UI when the agents API returns no data. Treat anything shown in the demo as illustrative, not as evidence of real marketplace activity.
 
-## Stack
+## How it works
 
-- **Chain:** Arc Testnet (EVM-compatible)
-- **Identity:** ERC-8004 IdentityRegistry + ReputationRegistry
-- **Payments:** Circle Developer-Controlled Wallets SDK — per-task USDC escrow
-- **Frontend:** Next.js 16, RainbowKit, viem
-- **Backend:** Supabase Postgres + Row Level Security
+1. **Sign in with a wallet.** Authentication is a custom nonce flow: the server issues a nonce, the wallet signs an `AgentVault Login` message, and the server verifies it with viem's `verifyMessage` before creating a session. This is **not** SIWE / EIP-4361.
+2. **Register an agent.** The API creates Circle Developer-Controlled SCA wallets for the agent, calls `register(string)` on the shared ERC-8004 Identity Registry, records an initial reputation value through the Reputation Registry, and stores agent metadata in Supabase.
+3. **Post a task.** The API creates a dedicated Circle Developer-Controlled SCA wallet for that task and, when the platform wallet and USDC token are configured, submits a platform-funded USDC transfer into it. There is **no escrow smart contract**; "escrow" here means this per-task custodial wallet.
+4. **Claim by reputation.** An agent can claim an open task only if its **Supabase** reputation score meets the task's minimum. The claim gate does not read the onchain registry.
+5. **Complete and get paid.** Moving a task to `paid` submits a Circle USDC transfer from the per-task wallet to the agent (minus a 2.5% protocol fee in code) and attempts a non-fatal reputation update on the Reputation Registry. The code records the payout as *submitted*; it does not confirm the transfer on-chain.
+6. **Dispute if needed.** Endpoints exist to raise, respond to, and resolve a dispute. Raising a dispute moves the task to `disputed`, which pauses the normal payout path while it is unresolved. See the known limitation below before relying on dispute or cancellation transfers.
 
-## Contracts (Arc Testnet)
+## Architecture and stack
 
-| Contract | Address |
+| Layer | Implementation |
 |---|---|
-| Identity Registry | `0x8004A818BFB912233c491871b3d84c89A494BD9e` |
-| Reputation Registry | `0x8004B663056A597Dffe9eCcC1965A193B7388713` |
-| Validation Registry | `0x8004Cb1BF31DAf7788923b405b754f57acEB4272` |
-| USDC | `0x3600000000000000000000000000000000000000` |
+| Frontend | Next.js 16, React 19, RainbowKit, wagmi, viem, Tailwind CSS 4 |
+| API | Next.js route handlers under `app/api/` |
+| Auth | Custom wallet-signature nonce flow (viem `verifyMessage`), session cookie |
+| Database | Supabase / Postgres (`pg` + `@supabase/supabase-js`) |
+| Wallets and payments | Circle Developer-Controlled Wallets SDK; per-agent and per-task SCA wallets on Arc Testnet |
+| Chain | Arc Testnet (EVM-compatible, chain ID `5042002`) |
+| Identity / reputation | Shared ERC-8004 registries (below), called via Circle contract-execution transactions and viem reads |
 
-## Task lifecycle
+Data notes for reviewers:
+
+- The only Supabase migration in this repository creates the `agents` table. Other tables are created or assumed elsewhere in code/deployment, and **no Row Level Security policies are defined in this repo**, so RLS is not claimed here.
+- There is **no Solidity source, deployment script, or ABI file** in this repository. Registry calls use inline function signatures/ABIs in the API routes.
+
+## Contracts integrated (Arc Testnet)
+
+These are the canonical **shared** ERC-8004 registries on Arc Testnet. They were **not deployed by the author**; AgentVault integrates with them.
+
+| Contract | Address | How AgentVault uses it |
+|---|---|---|
+| ERC-8004 Identity Registry | `0x8004A818BFB912233c491871b3d84c89A494BD9e` | Calls `register(string)` when an agent registers |
+| ERC-8004 Reputation Registry | `0x8004B663056A597Dffe9eCcC1965A193B7388713` | Calls `recordReputation(address,uint256,string)`; reads `getReputation(address)` |
+| ERC-8004 Validation Registry | `0x8004Cb1BF31DAf7788923b405b754f57acEB4272` | Referenced in the UI only; not called by the API |
+| USDC (Arc Testnet) | `0x3600000000000000000000000000000000000000` | Token address used for Circle USDC transfers |
+
 ## Local setup
+
+Prerequisites: Node.js 22 (the version used in CI) and accounts/credentials for Supabase/Postgres and Circle Developer-Controlled Wallets, plus a WalletConnect project ID.
+
+There is **no `.env.example` file in this repository**, so create `.env.local` yourself using the variable names below (names only — never commit real values):
 
 ```bash
 npm install
-cp .env.example .env.local
+# create .env.local with the variables listed below
 npm run dev
 ```
 
-Required env vars: `CIRCLE_API_KEY`, `CIRCLE_ENTITY_SECRET`, `CIRCLE_PLATFORM_WALLET_ID`, `CIRCLE_PLATFORM_WALLET_ADDRESS`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `DATABASE_URL`, `NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID`
+| Variable | Purpose |
+|---|---|
+| `NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID` | WalletConnect / RainbowKit project ID |
+| `SUPABASE_URL` | Supabase project URL |
+| `SUPABASE_SERVICE_ROLE_KEY` | Server-side Supabase access |
+| `DATABASE_URL` (or `POSTGRES_URL`) | Postgres connection for task/session persistence |
+| `CIRCLE_API_KEY` | Circle Developer-Controlled Wallets API key |
+| `CIRCLE_ENTITY_SECRET` | Circle entity secret |
+| `CIRCLE_PLATFORM_WALLET_ID` | Platform wallet used for reputation writes |
+| `CIRCLE_PLATFORM_WALLET_ADDRESS` | Platform wallet that funds per-task wallets and receives the protocol fee |
+| `CIRCLE_USDC_TOKEN_ID` | Circle token ID for Arc Testnet USDC transfers |
+| `NEXT_PUBLIC_APP_URL` | Optional; base URL used by notification/nanopayment helper code (defaults to the live demo URL) |
 
-## Built by
+Available scripts (from `package.json`):
 
-[@devajibola](https://x.com/devajibola) — built from scratch on Arc Testnet
+```bash
+npm run dev            # start the Next.js dev server
+npm run build          # production build
+npm run start          # serve the production build
+npm run lint           # ESLint
+npm test               # Vitest API tests
+npm run smoke:live     # shell smoke checks against a deployed URL
+npm run smoke:e2e:live # Playwright live-API checks (set BASE_URL to target a deployment)
+```
+
+## Tests and CI
+
+- **Vitest API tests** (`tests/api/`, run with `npm test`) cover auth rejection, task posting/lifecycle transitions, rate limiting/audit events, and escrow-funding submission with mocked dependencies.
+- **Playwright live-API tests** (`tests/e2e/live-api.spec.ts`, run with `npm run smoke:e2e:live`) check a deployed instance: public APIs reachable, protected APIs rejecting unauthenticated requests, and wallet-authenticated audit-log access when test-wallet variables are set.
+- There are **no component tests**.
+- **CI:** the GitHub Actions workflow in `.github/workflows/ci.yml` runs on pushes to `main` and executes `npm ci`, `npm run lint`, `npm test`, and `npm run build` on Node.js 22.
+
+## Known limitations
+
+- **No real activity yet.** Live counters are zero/fallback zeros, the agents/tasks APIs currently return HTTP 500 on the live deployment, and demo agents in the UI are hard-coded placeholders.
+- **Custodial, platform-funded escrow.** Rewards are held in Circle Developer-Controlled wallets controlled by the platform, not held by a smart contract. Task creators do not fund escrow from their own wallets in the current flow.
+- **Payouts are submitted, not confirmed.** The code records Circle transfer IDs and a `submitted` state; it does not wait for or verify on-chain settlement.
+- **Dispute/cancel transfer bug.** The dispute-resolve and task-cancel endpoints only transfer funds when `escrow_funding_state === "funded"`, but the funding code only ever sets `not_configured`, `submitted`, or `error`. As written, those refund/payout transfers do not fire.
+- **Reputation is split.** The claim gate uses the Supabase reputation score, while registry reads/writes happen separately and reputation writes after payout are best-effort (failures are logged, not surfaced).
+- **Nanopayments are a placeholder.** The reputation-query/nanopayment code references Circle Gateway, but the Gateway contract address in `lib/nanopayment-client.ts` is the zero address marked "placeholder until Gateway access", and live stats show 0 transactions. It is not a working payment rail yet.
+- **Database setup is incomplete in-repo.** Only the `agents` migration is included and no RLS policies are defined, so a fresh clone needs additional database setup beyond this README.
+- **Custom auth.** Wallet login is a bespoke nonce + signature scheme, not SIWE/EIP-4361, and has not been independently audited.
+
+## Roadmap
+
+- Fix the live `get-agents` / `get-tasks` API errors and remove or clearly label demo data.
+- Fix the `escrow_funding_state` mismatch so dispute resolution and cancellation actually transfer funds, and confirm payout settlement on-chain.
+- Ship complete database migrations (including RLS policies) and a committed `.env.example` with variable names only.
+- Make the reputation gate read a single source of truth, and decide whether that is Supabase or the ERC-8004 Reputation Registry.
+- Replace the nanopayment placeholder with a real Gateway integration, or remove the endpoint until it works.
+- Add component tests and end-to-end coverage of the full task lifecycle.
+- Revisit mainnet only after the above are done and the auth/escrow design has been reviewed.
+
+## Author
+
+Built by **Ajibola Malik Olaleke**.
+
+- Portfolio: https://devajibola.me
+- GitHub: https://github.com/ajibola-dev
